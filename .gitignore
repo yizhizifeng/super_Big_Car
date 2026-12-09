@@ -1,0 +1,31 @@
+﻿# ===== 构建产物 =====
+build/
+*.elf
+*.map
+*.hex
+*.bin
+*.o
+*.d
+*.lst
+
+# ===== 工具临时文件 =====
+mx.scratch
+*.log
+debug.cfg
+
+# ===== 供应商代码里用不到的大体积部分 =====
+Drivers/CMSIS/DSP/
+Drivers/CMSIS/NN/
+Drivers/CMSIS/Core_A/
+Drivers/CMSIS/DAP/
+Drivers/CMSIS/RTOS/
+Drivers/CMSIS/RTOS2/
+Drivers/CMSIS/Documentation/
+
+# ===== 系统 =====
+Thumbs.db
+Desktop.ini
+.DS_Store
+
+# ===== 备份 =====
+*.bak
