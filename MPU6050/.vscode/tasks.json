@@ -1,0 +1,66 @@
+﻿{
+    "version": "2.0.0",
+    "tasks": [
+        {
+            "label": "CMake: Configure (Debug preset)",
+            "type": "shell",
+            "command": "C:/Users/20531/.vscode/extensions/stmicroelectronics.stm32cube-ide-build-cmake-1.48.0-win32-x64/resources/cube-cmake/win32/x86_64/cube-cmake.exe",
+            "args": [
+                "--preset",
+                "Debug"
+            ],
+            "options": {
+                "cwd": "${workspaceFolder}",
+                "env": {
+                    "PATH": "C:/Users/20531/.vscode/extensions/stmicroelectronics.stm32cube-ide-core-1.6.0-win32-x64/resources/binaries/win32/x86_64;${env:PATH}"
+                }
+            },
+            "problemMatcher": []
+        },
+        {
+            "label": "CMake: Build (Debug preset)",
+            "type": "shell",
+            "command": "C:/Users/20531/.vscode/extensions/stmicroelectronics.stm32cube-ide-build-cmake-1.48.0-win32-x64/resources/cube-cmake/win32/x86_64/cube-cmake.exe",
+            "args": [
+                "--build",
+                "--preset",
+                "Debug"
+            ],
+            "options": {
+                "cwd": "${workspaceFolder}",
+                "env": {
+                    "PATH": "C:/Users/20531/.vscode/extensions/stmicroelectronics.stm32cube-ide-core-1.6.0-win32-x64/resources/binaries/win32/x86_64;${env:PATH}"
+                }
+            },
+            "group": {
+                "kind": "build",
+                "isDefault": true
+            },
+            "problemMatcher": []
+        },
+        {
+            "label": "Flash (OpenOCD)",
+            "type": "shell",
+            "command": "powershell.exe",
+            "args": [
+                "-NoProfile",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+                "${workspaceFolder}\\.vscode\\flash.ps1"
+            ],
+            "dependsOn": [
+                "CMake: Build (Debug preset)"
+            ],
+            "options": {
+                "cwd": "${workspaceFolder}"
+            },
+            "presentation": {
+                "reveal": "always",
+                "panel": "dedicated",
+                "clear": true
+            },
+            "problemMatcher": []
+        }
+    ]
+}
