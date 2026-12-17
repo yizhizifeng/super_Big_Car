@@ -63,7 +63,7 @@ typedef struct
     /* 姿态角（互补滤波输出） */
     float pitch;             /* 俯仰角 ° */
     float roll;              /* 横滚角 ° */
-} MPU6050_t;
+} MPU6050_typedef;
 
 /* ---- 接口 ---- */
 
@@ -77,7 +77,7 @@ uint8_t MPU6050_Init(I2C_HandleTypeDef *hi2c);
  * @brief  读一次全部数据并换算成物理量
  * @retval 1 = 成功，0 = I2C 读失败
  */
-uint8_t MPU6050_ReadAll(MPU6050_t *d);
+uint8_t MPU6050_ReadAll(MPU6050_typedef *d);
 
 /**
  * @brief  陀螺仪零偏校准 —— 必须在【完全静止】时调用
@@ -86,21 +86,21 @@ uint8_t MPU6050_ReadAll(MPU6050_t *d);
  *
  * 用法：上电后把板子平放不动，调用一次，约 1~2 秒
  */
-uint8_t MPU6050_CalibrateGyro(MPU6050_t *d, uint16_t n);
+uint8_t MPU6050_CalibrateGyro(MPU6050_typedef *d, uint16_t n);
 
 /**
  * @brief  用当前加速度值初始化 pitch/roll
  *         避免上电时角度从 0 慢慢爬升
  *         调用前需要先 MPU6050_ReadAll() 一次
  */
-void MPU6050_InitAttitude(MPU6050_t *d);
+void MPU6050_InitAttitude(MPU6050_typedef *d);
 
 /**
  * @brief  互补滤波更新姿态角
  * @param  dt  本次与上次调用的【实际】时间间隔（秒）
  *             必须实测，不能用固定值
  */
-void MPU6050_UpdateAttitude(MPU6050_t *d, float dt);
+void MPU6050_UpdateAttitude(MPU6050_typedef *d, float dt);
 
 #ifdef __cplusplus
 }

@@ -1,6 +1,6 @@
 #include "pid.h"
 
-void PID_Init(PID_t *pid, float kp, float ki, float kd,float out_max,float out_min)
+void PID_Init(PID_typedef *pid, float kp, float ki, float kd,float out_max,float out_min)
 {
     pid->kp = kp;
     pid->ki = ki;
@@ -11,13 +11,13 @@ void PID_Init(PID_t *pid, float kp, float ki, float kd,float out_max,float out_m
     pid->out = 0.0f;
 }
 
-void PID_Reset(PID_t *pid)
+void PID_Reset(PID_typedef *pid)
 {
     pid->e0=pid->e1=pid->e2=0.0f;
     pid->out = 0.0f;
 }
 
-float PID_Calc(PID_t *pid,float target,float actual)
+float PID_Calc(PID_typedef *pid,float target,float actual)
 {
     pid->e0 = target - actual;
     pid->out += pid->kp * (pid->e0 - pid->e1) 

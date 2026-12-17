@@ -52,6 +52,10 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     Core/Src/motor.c
     Core/Src/key.c
     Core/Src/host_proto.c
+    Core/Src/balance.c
+    Core/Src/track.c
+    Core/Src/menu.c
+    Core/Src/kalman.c
 )
 
 # Add include paths

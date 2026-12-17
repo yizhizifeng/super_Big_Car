@@ -65,8 +65,34 @@ void Error_Handler(void);
 #define MOTOR_IN3_GPIO_Port GPIOC
 #define MOTOR_IN4_Pin GPIO_PIN_3
 #define MOTOR_IN4_GPIO_Port GPIOC
-#define KEY_Pin GPIO_PIN_0
-#define KEY_GPIO_Port GPIOA
+#define KEY1_Pin GPIO_PIN_0
+#define KEY1_GPIO_Port GPIOA
+#define TRACK1_Pin GPIO_PIN_4
+#define TRACK1_GPIO_Port GPIOC
+#define TRACK2_Pin GPIO_PIN_5
+#define TRACK2_GPIO_Port GPIOC
+#define BUZZER_Pin GPIO_PIN_0
+#define BUZZER_GPIO_Port GPIOB
+#define KEY2_Pin GPIO_PIN_1
+#define KEY2_GPIO_Port GPIOB
+#define LED_RUN_Pin GPIO_PIN_10
+#define LED_RUN_GPIO_Port GPIOB
+#define LED_ERR_Pin GPIO_PIN_11
+#define LED_ERR_GPIO_Port GPIOB
+#define KEY3_Pin GPIO_PIN_12
+#define KEY3_GPIO_Port GPIOB
+#define TRACK3_Pin GPIO_PIN_0
+#define TRACK3_GPIO_Port GPIOD
+#define TRACK4_Pin GPIO_PIN_1
+#define TRACK4_GPIO_Port GPIOD
+#define TRACK5_Pin GPIO_PIN_2
+#define TRACK5_GPIO_Port GPIOD
+#define TRACK6_Pin GPIO_PIN_3
+#define TRACK6_GPIO_Port GPIOD
+#define TRACK7_Pin GPIO_PIN_4
+#define TRACK7_GPIO_Port GPIOD
+#define TRACK8_Pin GPIO_PIN_5
+#define TRACK8_GPIO_Port GPIOD
 
 /* USER CODE BEGIN Private defines */
 

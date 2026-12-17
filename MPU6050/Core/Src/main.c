@@ -21,6 +21,9 @@
 #include "motor.h"
 #include "key.h"
 #include "host_proto.h"
+#include "balance.h"
+#include "track.h"
+#include "menu.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -41,7 +44,7 @@
 /* Private variables ---------------------------------------------------------*/
 
 /* USER CODE BEGIN PV */
-MPU6050_t g_mpu;          /* 全局，方便调试器查看 */
+MPU6050_typedef mpu;      /* 全局：姿态数据（balance/menu/host_proto 都用它）*/
 char      g_line[40];     /* OLED 行缓冲（留足余量，防 snprintf 截断）*/
 
 /* 启动诊断结果（主循环里反复打印，防止被刷掉） */
@@ -87,7 +90,8 @@ int main(void)
   HAL_Init();
 
   /* USER CODE BEGIN Init */
-
+  /* SysTick 提到最高优先级：TIM6 中断里的 I2C 超时要靠 HAL_GetTick() 计时 */
+  HAL_NVIC_SetPriority(SysTick_IRQn, 0, 0);
   /* USER CODE END Init */
 
   /* Configure the system clock */
@@ -106,7 +110,11 @@ int main(void)
   MX_TIM4_Init();
   MX_TIM6_Init();
   MX_TIM8_Init();
+  MX_USART2_UART_Init();
   /* USER CODE BEGIN 2 */
+  /* TIM6 优先级降为 5（SysTick 是 0）：TIM6 中断里的 I2C 超时才能被 SysTick 计时 */
+  HAL_NVIC_SetPriority(TIM6_DAC_IRQn, 5, 0);
+
   printf("\r\n===== MPU6050 + OLED =====\r\n");
 
   /* ---------- 1. 总线健康检查 ---------- */
@@ -123,16 +131,10 @@ int main(void)
   g_mpu_init_ok = MPU6050_Init(&hi2c1);
   printf(">> MPU6050_Init = %d (1=OK)\r\n", g_mpu_init_ok);
 
-  /* ---------- 3. OLED 初始化 + 写测试 ---------- */
+  /* ---------- 3. OLED 初始化 ---------- */
   {
-    uint8_t test_byte = 0xAF;
-
     g_oled_init_r = OLED_Init(&hi2c1);
     printf(">> OLED_Init = %d (0=OK, 1=not found)\r\n", g_oled_init_r);
-
-    g_oled_wst = (int16_t)HAL_I2C_Mem_Write(&hi2c1, (uint16_t)(0x3C << 1), 0x00,
-                                            I2C_MEMADD_SIZE_8BIT, &test_byte, 1, 100);
-    printf(">> OLED write st=%d (0=OK)\r\n", (int)g_oled_wst);
   }
 
   /* ---------- 4. MPU6050 必须可用 ---------- */
@@ -143,75 +145,28 @@ int main(void)
   }
 
   /* ---------- 5. 陀螺仪零偏校准 ---------- */
-  MPU6050_ReadAll(&g_mpu);
-  MPU6050_CalibrateGyro(&g_mpu, 200);
-  MPU6050_InitAttitude(&g_mpu);
+  MPU6050_ReadAll(&mpu);
+  MPU6050_CalibrateGyro(&mpu, 200);
+  MPU6050_InitAttitude(&mpu);
 
 
-  Motor_Init();                    /* 双电机初始化：左 TIM3_CH1+TIM4 / 右 TIM3_CH2+TIM8 */
-  HAL_TIM_Base_Start_IT(&htim6);   /* 启动 10ms 中断，SpeedLoop 在里面跑 */
-  Motor_SetTarget(0, 0);           /* 初始目标 0，按 SW2 加速 */
-  Host_Init();                     /* 启动上位机串口接收 */
-  printf(">> Dual Motor Ready, press SW2 to change speed\r\n");
+  MOTOR_INIT(&MOTOR_L);            /* 左电机初始化（PWM + 编码器 + PID） */
+  MOTOR_INIT(&MOTOR_R);            /* 右电机初始化 */
+  BAL_FREE();                      /* 直立环状态机：待机（高阻滑行） */
+  Key_Init();                      /* 3 键：PA0=确认 / PB1=左 / PB12=右 */
+  HAL_TIM_Base_Start_IT(&htim6);   /* 10ms 中断：BAL_LOOP + MOTOR_UPDATE */
+  Host_Init();                     /* 串口（USART1 + USART2）接收 */
+  Menu_Init();                     /* OLED 菜单（主菜单） */
+  printf(">> Dual Motor Ready. Menu: LEFT/RIGHT + OK\r\n");
   /* USER CODE END 2 */
 
   /* Infinite loop */
   /* USER CODE BEGIN WHILE */
-  uint32_t t_last = HAL_GetTick();
-  uint32_t t_print = t_last;
-  uint32_t t_host  = t_last;
+  uint32_t t_host  = HAL_GetTick();
   while (1)
   {
     uint32_t t_now = HAL_GetTick();
-    float dt = (float)(t_now - t_last) / 1000.0f;
-    t_last = t_now;
 
-    if (dt <= 0.0f || dt > 0.2f) dt = 0.01f;
-
-    if (MPU6050_ReadAll(&g_mpu))
-    {
-      MPU6050_UpdateAttitude(&g_mpu, dt);
-
-      /* 串口 + OLED 输出姿态数据（5Hz） */
-      if (t_now - t_print >= 200u)
-      {
-        t_print = t_now;
-        /* ---- 第 0 行：左轮 目标/实际 方向PWM ---- */
-        snprintf(g_line, sizeof(g_line), "L%5ld/%5ld %c%3ld",
-                 (long)g_motor_l.target_pps, (long)g_motor_l.actual_pps,
-                 (g_motor_l.pwm_out >= 0) ? '+' : '-',
-                 (long)((g_motor_l.pwm_out >= 0) ? g_motor_l.pwm_out : -g_motor_l.pwm_out));
-        OLED_PrintLine(0, g_line);
-
-        /* ---- 第 1 行：右轮 目标/实际 方向PWM ---- */
-        snprintf(g_line, sizeof(g_line), "R%5ld/%5ld %c%3ld",
-                 (long)g_motor_r.target_pps, (long)g_motor_r.actual_pps,
-                 (g_motor_r.pwm_out >= 0) ? '+' : '-',
-                 (long)((g_motor_r.pwm_out >= 0) ? g_motor_r.pwm_out : -g_motor_r.pwm_out));
-        OLED_PrintLine(1, g_line);
-
-        /* ---- 第 2~7 行：姿态 ---- */
-        snprintf(g_line, sizeof(g_line), "PITCH:%7.2f", g_mpu.pitch);
-        OLED_PrintLine(2, g_line);
-
-        snprintf(g_line, sizeof(g_line), "ROLL :%7.2f", g_mpu.roll);
-        OLED_PrintLine(3, g_line);
-
-        snprintf(g_line, sizeof(g_line), "AX:%5.2f AY:%5.2f",
-                 g_mpu.ax_g, g_mpu.ay_g);
-        OLED_PrintLine(4, g_line);
-
-        snprintf(g_line, sizeof(g_line), "AZ:%5.2f", g_mpu.az_g);
-        OLED_PrintLine(5, g_line);
-
-        snprintf(g_line, sizeof(g_line), "GX:%5.1f GY:%5.1f",
-                 g_mpu.gx_dps, g_mpu.gy_dps);
-        OLED_PrintLine(6, g_line);
-
-        snprintf(g_line, sizeof(g_line), "GZ:%5.1f", g_mpu.gz_dps);
-        OLED_PrintLine(7, g_line);
-      }
-    }
     /* ===== 上位机：50ms 发一帧数据 ===== */
     if (t_now - t_host >= 50u)
     {
@@ -222,13 +177,9 @@ int main(void)
     /* ===== 上位机：处理收到的命令 ===== */
     Host_Poll();
 
-    /* ===== 按键：按一下换一档（左右同步）===== */
-    if (Key_Pressed())
-    {
-      int32_t t = g_motor_l.target_pps + 500;
-      if (t > 2000) t = 0;
-      Motor_SetTarget(t, t);
-    }
+    /* ===== 按键：3 键菜单（PA0=确认 / PB1=左 / PB12=右）===== */
+    Menu_Task(Key_Scan());
+
     HAL_Delay(10);
     /* USER CODE END WHILE */
 
@@ -287,7 +238,18 @@ void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
 {
   if (htim->Instance == TIM6)
   {
-    SpeedLoop(); /* 电机速度环 */
+    /* ① 读 MPU + 姿态更新（固定 10ms，不受主循环/OLED 影响） */
+    if (MPU6050_ReadAll(&mpu))
+    {
+      MPU6050_UpdateAttitude(&mpu, 0.01f);
+    }
+
+    /* ② 直立环：pitch → 目标速度 */
+    BAL_LOOP();
+
+    /* ③ 速度环：目标 → PWM（左右） */
+    MOTOR_UPDATE(&MOTOR_L);
+    MOTOR_UPDATE(&MOTOR_R);
   }
 }
 /* USER CODE END 4 */

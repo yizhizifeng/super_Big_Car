@@ -1,62 +1,36 @@
-#ifndef __MOTOR_H
-#define __MOTOR_H
+#ifndef _MOTOR_H_
+#define _MOTOR_H_
 
 #include <stdint.h>
+#include "main.h"      /* TIM_HandleTypeDef / GPIO_TypeDef */
 #include "tim.h"
-#include "pid.h"
+#include "pid.h"       /* PID_typedef */
 
-/* PWM 上限（TIM3 ARR = 99） */
-#define MOTOR_PWM_MAX   100
-
-/**
- * @brief  单个电机的全部状态
- *
- *   左轮 g_motor_l : TIM3_CH1(PA6) + PC0/PC1 + 编码器 TIM4(PD12/PD13)
- *   右轮 g_motor_r : TIM3_CH2(PA7) + PC2/PC3 + 编码器 TIM8(PC6/PC7)
- */
 typedef struct
 {
-    /* ---- 硬件 ---- */
-    TIM_HandleTypeDef *pwm_tim;    /* PWM 定时器 */
-    uint32_t           pwm_ch;     /* PWM 通道 */
-    TIM_HandleTypeDef *enc_tim;    /* 编码器定时器 */
-    GPIO_TypeDef      *in_port;    /* 方向引脚端口 */
-    uint16_t           in1_pin;    /* 方向引脚 1 */
-    uint16_t           in2_pin;    /* 方向引脚 2 */
+    TIM_HandleTypeDef *pwm_tim;   /* PWM 定时器句柄 */
+    uint32_t pwm_ch;              /* PWM 通道号 */
+    TIM_HandleTypeDef *enc_tim;   /* 编码器定时器句柄 */
+    GPIO_TypeDef *in_port;        /* IN1/IN2 GPIO 端口 */
+    uint16_t in1_pin;             /* IN1 GPIO 引脚 */
+    uint16_t in2_pin;             /* IN2 GPIO 引脚 */
+    int32_t target_pps;           /* 目标速度（脉冲/秒） */
+    int32_t actual_pps;           /* 实际速度（脉冲/秒） */
+    int32_t pwm_out;              /* PWM 输出值（-100~100） */
+    int16_t enc_last;
+    PID_typedef pid;
+}Motor_typedef;
 
-    /* ---- 运行状态 ---- */
-    int16_t  enc_last;             /* 上次编码器计数 */
-    int32_t  target_pps;           /* 目标速度（脉冲/秒） */
-    int32_t  actual_pps;           /* 实际速度（脉冲/秒） */
-    int32_t  pwm_out;              /* 当前 PWM 输出 */
+extern Motor_typedef MOTOR_L;
+extern Motor_typedef MOTOR_R;
 
-    PID_t    pid;                  /* 本轮的 PID 控制器 */
-} Motor_t;
+void MOTOR_INIT(Motor_typedef *motor);
+void MOTOR_SET_PWM(Motor_typedef *motor, int pwm);
+void MOTOR_UPDATE(Motor_typedef *motor);
+void MOTOR_SET_TARGET(Motor_typedef *motor, int32_t target_pps);
+void MOTOR_SET_PID(float kp, float ki, float kd);
+void MOTOR_RESET_PID(void);
+void MOTOR_STOP(void);
+void MOTOR_FREE(void);
 
-/* 左右电机实例 */
-extern Motor_t g_motor_l;
-extern Motor_t g_motor_r;
-
-/* ============================================================
- *  对外接口
- * ============================================================ */
-
-/* 初始化两个电机（PWM、编码器、PID） */
-void Motor_Init(void);
-
-/* 速度环（放在 TIM6 的 10ms 中断里调用），同时更新左右两个电机 */
-void SpeedLoop(void);
-
-/* 同时设置左右目标速度 */
-void Motor_SetTarget(int32_t left_pps, int32_t right_pps);
-
-/* 设置两个电机的 PID 参数（在线调参用） */
-void Motor_SetPID(float kp, float ki, float kd);
-
-/* 重置两个电机的 PID 状态（清误差、清输出、停转） */
-void Motor_ResetPID(void);
-
-/* 立即停转（PWM = 0） */
-void Motor_StopAll(void);
-
-#endif /* __MOTOR_H */
+#endif /* _MOTOR_H_ */

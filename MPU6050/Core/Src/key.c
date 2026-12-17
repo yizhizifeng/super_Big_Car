@@ -1,48 +1,74 @@
 #include "key.h"
 #include "main.h"
 
-/**
- * @brief  按键扫描（带 20ms 消抖，只报告"按下"这一瞬间）
- * @retval 1 = 刚按下，0 = 没事件
- *
- * 用法：每 10ms 调用一次
- *   if (Key_Pressed()) { ... }
- */
-uint8_t Key_Pressed(void)
+#define KEY_N   3
+
+/* 按键索引：0 = 确认(PA0)，1 = 左(PB1)，2 = 右(PB12) */
+static uint8_t  raw_last[KEY_N]  = {0, 0, 0};
+static uint8_t  stable[KEY_N]    = {0, 0, 0};
+static uint32_t t_change[KEY_N]  = {0, 0, 0};
+
+static uint8_t key_read(uint8_t i)
 {
-    static uint8_t  last_raw = 0;   /* 上次的原始电平 */
-    static uint8_t  last_key = 0;   /* 上次确认的稳定状态 */
-    static uint32_t t        = 0;   /* 电平变化时刻 */
+    GPIO_PinState s;
 
-    /* 上拉电路：低电平 = 按下 */
-    uint8_t raw = (HAL_GPIO_ReadPin(KEY_GPIO_Port, KEY_Pin) == GPIO_PIN_RESET) ? 1u : 0u;
-
-    /* 电平刚变化 → 重新计时，先不处理 */
-    if (raw != last_raw)
+    switch (i)
     {
-        last_raw = raw;
-        t = HAL_GetTick();
-        return 0;
+        case 0:  s = HAL_GPIO_ReadPin(KEY1_GPIO_Port, KEY1_Pin);  break;  /* PA0 */
+        case 1:  s = HAL_GPIO_ReadPin(KEY2_GPIO_Port, KEY2_Pin);  break;  /* PB1 */
+        default: s = HAL_GPIO_ReadPin(KEY3_GPIO_Port, KEY3_Pin);  break;  /* PB12 */
     }
 
-    /* 电平没稳定 20ms → 继续等 */
-    if ((HAL_GetTick() - t) < 20u)
+    return (s == GPIO_PIN_RESET) ? 1u : 0u;   /* 上拉：低电平 = 按下 */
+}
+
+void Key_Init(void)
+{
+    GPIO_InitTypeDef gi = {0};
+    uint8_t i;
+
+    /* PB1 / PB12：上拉输入（如果 CubeMX 里没配，这里补上） */
+    gi.Pin  = GPIO_PIN_1 | GPIO_PIN_12;
+    gi.Mode = GPIO_MODE_INPUT;
+    gi.Pull = GPIO_PULLUP;
+    HAL_GPIO_Init(GPIOB, &gi);
+
+    for (i = 0; i < KEY_N; i++)
     {
-        return 0;
+        raw_last[i] = 0;
+        stable[i]   = 0;
+        t_change[i] = 0;
+    }
+}
+
+uint8_t Key_Scan(void)
+{
+    uint8_t  ev  = 0;
+    uint32_t now = HAL_GetTick();
+    uint8_t  i;
+
+    for (i = 0; i < KEY_N; i++)
+    {
+        uint8_t r = key_read(i);
+
+        if (r != raw_last[i])
+        {
+            raw_last[i] = r;
+            t_change[i] = now;
+        }
+        else if ((now - t_change[i]) >= 20u)
+        {
+            if (r == 1u && stable[i] == 0u)
+            {
+                stable[i] = 1u;
+                ev |= (uint8_t)(1u << i);
+            }
+            else if (r == 0u)
+            {
+                stable[i] = 0u;
+            }
+        }
     }
 
-    /* 稳定按下（从"没按"变成"按下"）→ 报告一次 */
-    if (raw == 1u && last_key == 0u)
-    {
-        last_key = 1u;
-        return 1;
-    }
-
-    /* 稳定松开 → 复位 */
-    if (raw == 0u)
-    {
-        last_key = 0u;
-    }
-
-    return 0;
+    return ev;
 }

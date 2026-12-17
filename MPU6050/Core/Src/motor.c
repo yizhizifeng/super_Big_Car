@@ -1,175 +1,130 @@
-/**
- ******************************************************************************
- * @file    motor.c
- * @brief   双电机速度环（左右轮各一个 PID）
- *
- * 硬件映射：
- *   左轮  PWM: TIM3_CH1 / PA6      方向: PC0(IN1)  PC1(IN2)   编码器: TIM4 / PD12,PD13
- *   右轮  PWM: TIM3_CH2 / PA7      方向: PC2(IN3)  PC3(IN4)   编码器: TIM8 / PC6,PC7
- *
- * 两个电机共用 TIM3，所以 PWM 频率天然一致。
- ******************************************************************************
- */
 #include "motor.h"
+#include "tim.h"
 #include "main.h"
 #include "pid.h"
-#include "tim.h"
 
-#define SAMPLE_MS       10      /* 采样周期（与 TIM6 中断一致）*/
-#define DELTA_LIMIT     200     /* 单周期脉冲上限，防编码器噪声 */
+#define MOTOR_PWM_MAX 100
+#define MOTOR_PWM_MIN -100
+#define SEMPLE_MS 10  /* 电机速度采样周期，单位 ms */
 
-/* ============================================================
- *  左右电机实例
- * ============================================================ */
-Motor_t g_motor_l =
+static uint8_t free=0;
+
+Motor_typedef MOTOR_L=
 {
     .pwm_tim = &htim3,
     .pwm_ch  = TIM_CHANNEL_1,
-    .enc_tim = &htim4,
     .in_port = MOTOR_IN1_GPIO_Port,
     .in1_pin = MOTOR_IN1_Pin,
     .in2_pin = MOTOR_IN2_Pin,
+    .enc_tim = &htim4
 };
 
-Motor_t g_motor_r =
+Motor_typedef MOTOR_R=
 {
     .pwm_tim = &htim3,
     .pwm_ch  = TIM_CHANNEL_2,
-    .enc_tim = &htim8,
     .in_port = MOTOR_IN3_GPIO_Port,
     .in1_pin = MOTOR_IN3_Pin,
     .in2_pin = MOTOR_IN4_Pin,
+    .enc_tim = &htim8
 };
 
-/* ============================================================
- *  单个电机的 PWM 输出（带方向）
- * ============================================================ */
-static void motor_set_pwm(Motor_t *m, int16_t pwm)
+void MOTOR_SET_PWM(Motor_typedef *motor, int pwm)
 {
-    if (pwm >  MOTOR_PWM_MAX) pwm =  MOTOR_PWM_MAX;
-    if (pwm < -MOTOR_PWM_MAX) pwm = -MOTOR_PWM_MAX;
+    if(pwm>MOTOR_PWM_MAX) pwm=MOTOR_PWM_MAX;
+    if(pwm<MOTOR_PWM_MIN) pwm=MOTOR_PWM_MIN;
 
-    m->pwm_out = (int32_t)pwm;
-
-    if (pwm >= 0)
+    if(pwm>0)
     {
-        HAL_GPIO_WritePin(m->in_port, m->in1_pin, GPIO_PIN_SET);
-        HAL_GPIO_WritePin(m->in_port, m->in2_pin, GPIO_PIN_RESET);
-        __HAL_TIM_SET_COMPARE(m->pwm_tim, m->pwm_ch, (uint32_t)pwm);
+        HAL_GPIO_WritePin(motor->in_port, motor->in1_pin, GPIO_PIN_SET);
+        HAL_GPIO_WritePin(motor->in_port, motor->in2_pin, GPIO_PIN_RESET);
+        __HAL_TIM_SET_COMPARE(motor->pwm_tim, motor->pwm_ch, pwm);
+    }
+    else if(pwm<0)
+    {
+        HAL_GPIO_WritePin(motor->in_port, motor->in1_pin, GPIO_PIN_RESET);
+        HAL_GPIO_WritePin(motor->in_port, motor->in2_pin, GPIO_PIN_SET);
+        __HAL_TIM_SET_COMPARE(motor->pwm_tim, motor->pwm_ch, -pwm);
     }
     else
     {
-        HAL_GPIO_WritePin(m->in_port, m->in1_pin, GPIO_PIN_RESET);
-        HAL_GPIO_WritePin(m->in_port, m->in2_pin, GPIO_PIN_SET);
-        __HAL_TIM_SET_COMPARE(m->pwm_tim, m->pwm_ch, (uint32_t)(-pwm));
+        HAL_GPIO_WritePin(motor->in_port, motor->in1_pin, GPIO_PIN_SET);
+        HAL_GPIO_WritePin(motor->in_port, motor->in2_pin, GPIO_PIN_RESET);
+        __HAL_TIM_SET_COMPARE(motor->pwm_tim, motor->pwm_ch, 0);
     }
 }
 
-/* ============================================================
- *  单个电机的一个控制周期
- * ============================================================ */
-static void motor_update(Motor_t *m)
+
+void MOTOR_INIT(Motor_typedef *motor)
 {
-    int16_t enc_now = (int16_t)__HAL_TIM_GET_COUNTER(m->enc_tim);
-    int16_t delta   = (int16_t)(enc_now - m->enc_last);
-
-    /* 噪声保护：超过阈值判为干扰，丢弃本周期 */
-    if (delta > DELTA_LIMIT || delta < -DELTA_LIMIT)
-    {
-        delta = 0;
-    }
-    m->enc_last = enc_now;
-
-    /* 10ms 采样 → 脉冲/秒 */
-    m->actual_pps = (int32_t)delta * (1000 / SAMPLE_MS);
-
-    /* PID 计算 */
-    m->pwm_out = (int32_t)PID_Calc(&m->pid,
-                                   (float)m->target_pps,
-                                   (float)m->actual_pps);
-
-    /* 输出 */
-    motor_set_pwm(m, (int16_t)m->pwm_out);
+    HAL_TIM_PWM_Start(motor->pwm_tim, motor->pwm_ch);
+    HAL_TIM_Encoder_Start(motor->enc_tim, TIM_CHANNEL_ALL);
+    motor->enc_last = __HAL_TIM_GET_COUNTER(motor->enc_tim);
+    PID_Init(&motor->pid, 0.02f, 0.002f, 0.0f, MOTOR_PWM_MAX, MOTOR_PWM_MIN);
+    motor->target_pps = 0;
+    motor->actual_pps = 0;
+    MOTOR_SET_PWM(motor, 0);
 }
 
-/* ============================================================
- *  初始化
- * ============================================================ */
-void Motor_Init(void)
+
+void MOTOR_UPDATE(Motor_typedef *motor)
 {
-    /* PWM 启动（左右各一路，同一个 TIM3） */
-    HAL_TIM_PWM_Start(g_motor_l.pwm_tim, g_motor_l.pwm_ch);
-    HAL_TIM_PWM_Start(g_motor_r.pwm_tim, g_motor_r.pwm_ch);
-
-    /* 编码器启动 */
-    HAL_TIM_Encoder_Start(g_motor_l.enc_tim, TIM_CHANNEL_ALL);
-    HAL_TIM_Encoder_Start(g_motor_r.enc_tim, TIM_CHANNEL_ALL);
-
-    __HAL_TIM_SET_COUNTER(g_motor_l.enc_tim, 0);
-    __HAL_TIM_SET_COUNTER(g_motor_r.enc_tim, 0);
-
-    g_motor_l.enc_last = (int16_t)__HAL_TIM_GET_COUNTER(g_motor_l.enc_tim);
-    g_motor_r.enc_last = (int16_t)__HAL_TIM_GET_COUNTER(g_motor_r.enc_tim);
-
-    /* PID 参数（两轮相同，可单独再调）*/
-    PID_Init(&g_motor_l.pid, 0.02f, 0.002f, 0.0f,  MOTOR_PWM_MAX, -MOTOR_PWM_MAX);
-    PID_Init(&g_motor_r.pid, 0.02f, 0.002f, 0.0f,  MOTOR_PWM_MAX, -MOTOR_PWM_MAX);
-
-    /* 初始目标 0 */
-    g_motor_l.target_pps = 0;
-    g_motor_r.target_pps = 0;
-
-    motor_set_pwm(&g_motor_l, 0);
-    motor_set_pwm(&g_motor_r, 0);
+    int16_t enc_now = __HAL_TIM_GET_COUNTER(motor->enc_tim);
+    int16_t enc_diff = enc_now - motor->enc_last;
+    if(enc_diff>200||enc_diff<-200) enc_diff=0;  //防止计数器溢出导致的异常值
+    motor->enc_last = enc_now;
+    motor->actual_pps = (int32_t)enc_diff * (1000/SEMPLE_MS); 
+    if(free) return;  //急停后不再更新PWM输出
+    motor->pwm_out = (int32_t)PID_Calc(&motor->pid, (float)motor->target_pps, (float)motor->actual_pps);
+    MOTOR_SET_PWM(motor, motor->pwm_out);
 }
 
-/* ============================================================
- *  速度环（TIM6 中断里每 10ms 调用）
- * ============================================================ */
-void SpeedLoop(void)
+void MOTOR_SET_TARGET(Motor_typedef *motor, int32_t target_pps)
 {
-    motor_update(&g_motor_l);
-    motor_update(&g_motor_r);
+    motor->target_pps = target_pps;
+    free = 0;
 }
 
-/* ============================================================
- *  目标速度设置
- * ============================================================ */
-void Motor_SetTarget(int32_t left_pps, int32_t right_pps)
+//调参PID
+void MOTOR_SET_PID(float kp, float ki, float kd)
 {
-    g_motor_l.target_pps = left_pps;
-    g_motor_r.target_pps = right_pps;
+    MOTOR_L.pid.kp = kp;
+    MOTOR_L.pid.ki = ki;
+    MOTOR_L.pid.kd = kd;
+
+    MOTOR_R.pid.kp = kp;
+    MOTOR_R.pid.ki = ki;
+    MOTOR_R.pid.kd = kd;
 }
 
-/* ============================================================
- *  在线调参 / 重置 / 急停
- * ============================================================ */
-void Motor_SetPID(float kp, float ki, float kd)
+void MOTOR_RESET_PID(void)   //重新开始前清零PID误差
 {
-    g_motor_l.pid.kp = kp;
-    g_motor_l.pid.ki = ki;
-    g_motor_l.pid.kd = kd;
-
-    g_motor_r.pid.kp = kp;
-    g_motor_r.pid.ki = ki;
-    g_motor_r.pid.kd = kd;
+    PID_Reset(&MOTOR_L.pid);
+    PID_Reset(&MOTOR_R.pid);
 }
 
-void Motor_ResetPID(void)
+void MOTOR_STOP(void)     //停止所有电机,并锁死电机
 {
-    PID_Reset(&g_motor_l.pid);
-    PID_Reset(&g_motor_r.pid);
-
-    g_motor_l.pwm_out = 0;
-    g_motor_r.pwm_out = 0;
-
-    motor_set_pwm(&g_motor_l, 0);
-    motor_set_pwm(&g_motor_r, 0);
+    MOTOR_SET_TARGET(&MOTOR_L, 0);
+    MOTOR_SET_TARGET(&MOTOR_R, 0);
+    MOTOR_RESET_PID();
+    MOTOR_SET_PWM(&MOTOR_L, 0);
+    MOTOR_SET_PWM(&MOTOR_R, 0);
 }
 
-void Motor_StopAll(void)
+void MOTOR_FREE(void)
 {
-    g_motor_l.target_pps = 0;
-    g_motor_r.target_pps = 0;
-    Motor_ResetPID();
+    HAL_GPIO_WritePin(MOTOR_L.in_port, MOTOR_L.in1_pin, GPIO_PIN_RESET);
+    HAL_GPIO_WritePin(MOTOR_L.in_port, MOTOR_L.in2_pin, GPIO_PIN_RESET);
+    HAL_GPIO_WritePin(MOTOR_R.in_port, MOTOR_R.in1_pin, GPIO_PIN_RESET);
+    HAL_GPIO_WritePin(MOTOR_R.in_port, MOTOR_R.in2_pin, GPIO_PIN_RESET);
+    //直接设置CCR寄存器为0，关闭PWM输出,避免SET_PWN又启动电机
+    __HAL_TIM_SET_COMPARE(MOTOR_L.pwm_tim, MOTOR_L.pwm_ch, 0);
+    __HAL_TIM_SET_COMPARE(MOTOR_R.pwm_tim, MOTOR_R.pwm_ch, 0);
+    //设置记录值
+    MOTOR_L.target_pps = 0;
+    MOTOR_R.target_pps = 0;
+    MOTOR_L.pwm_out = 0;
+    MOTOR_R.pwm_out = 0;
+    free = 1;
 }

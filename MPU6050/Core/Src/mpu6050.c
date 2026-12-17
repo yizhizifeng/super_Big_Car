@@ -11,11 +11,14 @@
  ******************************************************************************
  */
 #include "mpu6050.h"
+#include "kalman.h"
 #include <math.h>
 
 #define RAD2DEG   57.2957795f
 
 static I2C_HandleTypeDef *s_i2c = NULL;
+static kalman_typedef s_kalman_pitch;
+static kalman_typedef s_kalman_roll;
 
 /* ---------------- 底层读写 ---------------- */
 static HAL_StatusTypeDef mpu_write(uint8_t reg, uint8_t val)
@@ -65,7 +68,7 @@ uint8_t MPU6050_Init(I2C_HandleTypeDef *hi2c)
 }
 
 /* ---------------- 读数据 ---------------- */
-uint8_t MPU6050_ReadAll(MPU6050_t *d)
+uint8_t MPU6050_ReadAll(MPU6050_typedef *d)
 {
     uint8_t b[14];
 
@@ -99,7 +102,7 @@ uint8_t MPU6050_ReadAll(MPU6050_t *d)
 }
 
 /* ---------------- 陀螺仪零偏校准 ---------------- */
-uint8_t MPU6050_CalibrateGyro(MPU6050_t *d, uint16_t n)
+uint8_t MPU6050_CalibrateGyro(MPU6050_typedef *d, uint16_t n)
 {
     int32_t sx = 0, sy = 0, sz = 0;
     uint16_t ok = 0;
@@ -134,36 +137,68 @@ uint8_t MPU6050_CalibrateGyro(MPU6050_t *d, uint16_t n)
 }
 
 /* ---------------- 姿态初始化 ---------------- */
-void MPU6050_InitAttitude(MPU6050_t *d)
+void MPU6050_InitAttitude(MPU6050_typedef *d)
 {
     float ax = d->ax_g, ay = d->ay_g, az = d->az_g;
 
     /* 直接用加速度算出的倾角作为起始值，上电即准 */
     d->pitch = atan2f(-ax, sqrtf(ay * ay + az * az)) * RAD2DEG;
     d->roll  = atan2f( ay, az) * RAD2DEG;
+
+    KALMAN_INIT(&s_kalman_pitch);
+    s_kalman_pitch.angle = d->pitch;
+    s_kalman_pitch.P[0][0] = 1.0f;
+
+    KALMAN_INIT(&s_kalman_roll);
+    s_kalman_roll.angle = d->roll;
+    s_kalman_roll.P[0][0] = 1.0f;
 }
 
 /* ---------------- 互补滤波 ---------------- */
-void MPU6050_UpdateAttitude(MPU6050_t *d, float dt)
+// void MPU6050_UpdateAttitude(MPU6050_typedef *d, float dt)
+// {
+//     float acc_pitch, acc_roll, norm;
+
+//     /* 1. 陀螺仪积分：短期精确，但会漂移 */
+//     d->pitch += d->gy_dps * dt;
+//     d->roll  += d->gx_dps * dt;
+
+//     /* 2. 加速度算倾角：长期稳定，但受振动/加速影响大 */
+//     norm = sqrtf(d->ax_g * d->ax_g + d->ay_g * d->ay_g + d->az_g * d->az_g);
+
+//     acc_pitch = atan2f(-d->ax_g,
+//                        sqrtf(d->ay_g * d->ay_g + d->az_g * d->az_g)) * RAD2DEG;
+//     acc_roll  = atan2f( d->ay_g, d->az_g) * RAD2DEG;
+
+//     /* 3. 只在"只有重力"时才用加速度修正
+//      *    模长偏离 1g 超过 25% 说明车子在加速/刹车，此时加速度不可信 */
+//     if (fabsf(norm - 1.0f) < 0.25f)
+//     {
+//         d->pitch = MPU6050_ALPHA * d->pitch + (1.0f - MPU6050_ALPHA) * acc_pitch;
+//         d->roll  = MPU6050_ALPHA * d->roll  + (1.0f - MPU6050_ALPHA) * acc_roll;
+//     }
+// }
+
+/* ---------------- 卡尔曼滤波 ---------------- */
+void MPU6050_UpdateAttitude(MPU6050_typedef *d, float dt)
 {
     float acc_pitch, acc_roll, norm;
 
-    /* 1. 陀螺仪积分：短期精确，但会漂移 */
-    d->pitch += d->gy_dps * dt;
-    d->roll  += d->gx_dps * dt;
+    norm=sqrtf(d->ax_g * d->ax_g + d->ay_g * d->ay_g + d->az_g * d->az_g);
+    acc_pitch=atan2f(-d->ax_g, sqrtf(d->ay_g * d->ay_g + d->az_g * d->az_g)) * RAD2DEG;
+    acc_roll=atan2f(d->ay_g, d->az_g) * RAD2DEG;
 
-    /* 2. 加速度算倾角：长期稳定，但受振动/加速影响大 */
-    norm = sqrtf(d->ax_g * d->ax_g + d->ay_g * d->ay_g + d->az_g * d->az_g);
-
-    acc_pitch = atan2f(-d->ax_g,
-                       sqrtf(d->ay_g * d->ay_g + d->az_g * d->az_g)) * RAD2DEG;
-    acc_roll  = atan2f( d->ay_g, d->az_g) * RAD2DEG;
-
-    /* 3. 只在"只有重力"时才用加速度修正
-     *    模长偏离 1g 超过 25% 说明车子在加速/刹车，此时加速度不可信 */
-    if (fabsf(norm - 1.0f) < 0.25f)
+    if(fabsf(norm - 1.0f) < 0.25f)
     {
-        d->pitch = MPU6050_ALPHA * d->pitch + (1.0f - MPU6050_ALPHA) * acc_pitch;
-        d->roll  = MPU6050_ALPHA * d->roll  + (1.0f - MPU6050_ALPHA) * acc_roll;
+        s_kalman_pitch.R_measure = 0.03f;
+        s_kalman_roll.R_measure = 0.03f;
     }
+    else
+    {
+        s_kalman_pitch.R_measure = 1000.0f;
+        s_kalman_roll.R_measure = 1000.0f;
+    }
+
+    d->pitch = KALMAN_UPDATE(&s_kalman_pitch, acc_pitch, d->gy_dps, dt);
+    d->roll = KALMAN_UPDATE(&s_kalman_roll, acc_roll, d->gx_dps, dt);
 }
